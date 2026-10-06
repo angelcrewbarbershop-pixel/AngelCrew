@@ -190,19 +190,55 @@ app.get('/api/turnos', async (req, res) => {
 app.post('/api/turnos', async (req, res) => {
     try {
         const { barber, service, date, times, clientName, clientPhone } = req.body;
+        
+        // 1. Convertir datos para la búsqueda
+        const dateDayString = `${date.dayName} ${date.dayNumber} ${date.monthName}`;
+        const timesString = Array.isArray(times) ? times.join(',') : String(times);
+        const horasSolicitadas = timesString.split(',').map(h => Number(h.trim()));
+
+        // 🔥 2. VALIDACIÓN DE CONCURRENCIA: Buscar turnos del barbero en ese mismo día
+        const turnosExistentes = await Turno.find({
+            barber_name: barber.name,
+            date_day: dateDayString
+        });
+
+        // 🔥 3. Verificar si alguna de las horas solicitadas ya fue tomada
+        let horaOcupada = false;
+        for (const turno of turnosExistentes) {
+            if (turno.times) {
+                const horasOcupadas = String(turno.times).split(',').map(h => Number(h.trim()));
+                if (horasSolicitadas.some(h => horasOcupadas.includes(h))) {
+                    horaOcupada = true;
+                    break;
+                }
+            }
+        }
+
+        // 🔥 4. Rechazar si ya está ocupada
+        if (horaOcupada) {
+            return res.status(400).json({ 
+                error: '⚠️ Esta hora acaba de ser reservada por otro cliente. Por favor, recarga la página y elige otro horario.' 
+            });
+        }
+
+        // 5. Guardar si está libre
         const nuevo = new Turno({
             barber_name: barber.name,
             service_name: service.name,
             price: service.price,
-            date_day: `${date.dayName} ${date.dayNumber} ${date.monthName}`,
+            date_day: dateDayString,
             sort_date: new Date(date.fullDate),
-            times: Array.isArray(times) ? times.join(',') : times,
+            times: timesString,
             client_name: clientName,
             client_phone: clientPhone
         });
+        
         await nuevo.save();
         res.json({ success: true });
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) { 
+        console.error("Error guardando turno:", err);
+        res.status(500).json({ error: err.message }); 
+    }
 });
 
 app.put('/api/turnos/:id', async (req, res) => {
